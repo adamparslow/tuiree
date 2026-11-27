@@ -1,3 +1,6 @@
+> [!NOTE]
+> **This is an AI-generated tool.**
+
 # Tuiree
 
 A Vim-friendly **terminal worktree manager**. Register your repositories, create a
