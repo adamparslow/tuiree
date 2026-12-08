@@ -2,12 +2,13 @@ import asyncio
 import shlex
 
 import pytest
-from textual.widgets import DataTable, Input, ListView, Static, TextArea
+from textual.widgets import DataTable, Input, ListView, OptionList, Static, TextArea
 
 from tuiree.app import Tuiree
 from tuiree.config import Config, Repository
 from tuiree.git import create_worktree
 from tuiree.github import GitHubSnapshot, PullRequest
+from tuiree.process import run
 from tuiree.screens import CreateScreen, HelpScreen, QuitScreen, RepositoryScreen
 
 
@@ -89,6 +90,65 @@ async def test_create_through_dialog_runs_setup_and_selects_new_branch(repo, tmp
         assert (app.selected().path / "setup.txt").read_text() == "bootstrapped"
         assert app.setups[app.selected().path].status == "passed"
         assert app.query_one("#tree-table", DataTable).row_count == 2
+
+
+async def test_remote_branch_search_fetch_and_creation(repo, remote_repo, tmp_path, monkeypatch):
+    async def github(*args):
+        return GitHubSnapshot()
+
+    monkeypatch.setattr("tuiree.app.fetch_github", github)
+    repo.setup = 'printf "bootstrapped" > setup.txt'
+    app = Tuiree(Config([repo], worktrees_path=str(tmp_path / "trees")), tmp_path / "config.json")
+    async with app.run_test(size=(100, 40), notifications=True) as pilot:
+        await settle(app, pilot)
+        await pilot.press("c")
+        await settle(app, pilot)
+        await pilot.click("#remote-mode")
+        await settle(app, pilot)
+        options = app.screen.query_one("#remote-branches", OptionList)
+        assert options.option_count == 2
+        assert app.focused.id == "branch-search"
+        await pilot.press(*"REMOTE")
+        assert options.option_count == 1
+        assert app.focused.id == "branch-search"
+        await pilot.press(*"missing")
+        assert options.option_count == 0
+        await pilot.press("enter")
+        assert isinstance(app.screen, CreateScreen)
+        assert "Select a remote branch" in str(app.screen.query_one("#error", Static).content)
+        await run("git", "branch", "feature/new-remote", "main", cwd=remote_repo)
+        app.screen.query_one("#branch-search", Input).value = "new-remote"
+        await pilot.click("#fetch-remotes")
+        await settle(app, pilot)
+        assert options.option_count == 1
+        assert "feature/new-remote" in str(app.screen.query_one("#preview", Static).content)
+        app.screen.query_one("#branch-search", Input).focus()
+        await pilot.press("down")
+        assert app.focused is options
+        await pilot.press("enter")
+        await settle(app, pilot)
+        await asyncio.gather(*app.setup_tasks.values())
+        await settle(app, pilot)
+        assert app.selected().branch == "feature/new-remote"
+        assert app.selected().upstream == "origin/feature/new-remote"
+        assert (app.selected().path / "setup.txt").read_text() == "bootstrapped"
+
+
+async def test_remote_branch_empty_state_and_cancel(repo, tmp_path, monkeypatch):
+    async def github(*args):
+        return GitHubSnapshot()
+
+    monkeypatch.setattr("tuiree.app.fetch_github", github)
+    app = Tuiree(Config([repo]), tmp_path / "config.json")
+    async with app.run_test(size=(80, 24), notifications=True) as pilot:
+        await settle(app, pilot)
+        await pilot.press("c")
+        await settle(app, pilot)
+        await pilot.click("#remote-mode")
+        await settle(app, pilot)
+        assert "No remote branches" in str(app.screen.query_one("#branch-status", Static).content)
+        await pilot.press("escape")
+        assert not isinstance(app.screen, CreateScreen)
 
 
 async def test_narrow_terminal_inspector_toggle(repo, tmp_path, monkeypatch):

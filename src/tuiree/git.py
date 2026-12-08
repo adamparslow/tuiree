@@ -116,7 +116,44 @@ def worktree_destination(config: Config, repo: Repository, branch: str) -> Path:
     return destination
 
 
-async def create_worktree(config: Config, repo: Repository, branch: str, base: str) -> Worktree:
+@dataclass(frozen=True)
+class RemoteBranch:
+    remote: str
+    branch: str
+
+    @property
+    def ref(self) -> str:
+        return f"{self.remote}/{self.branch}"
+
+
+async def list_remote_branches(repo: Repository) -> list[RemoteBranch]:
+    remotes = sorted(
+        (await run("git", "remote", cwd=repo.directory)).splitlines(), key=len, reverse=True
+    )
+    output = await run(
+        "git",
+        "for-each-ref",
+        "--sort=refname",
+        "--format=%(refname)%09%(symref)",
+        "refs/remotes/",
+        cwd=repo.directory,
+    )
+    branches = []
+    for line in output.splitlines():
+        ref, _, symbolic = line.partition("\t")
+        if symbolic:
+            continue
+        ref = ref.removeprefix("refs/remotes/")
+        for remote in remotes:
+            if ref.startswith(f"{remote}/"):
+                branches.append(RemoteBranch(remote, ref[len(remote) + 1 :]))
+                break
+    return branches
+
+
+async def create_worktree(
+    config: Config, repo: Repository, branch: str, base: str, *, remote: bool = False
+) -> Worktree:
     branch = branch.strip()
     base = base.strip()
     if not branch or branch.startswith("-"):
@@ -124,12 +161,41 @@ async def create_worktree(config: Config, repo: Repository, branch: str, base: s
     if not base or base.startswith("-"):
         raise ValueError("Enter a valid base ref")
     await run("git", "check-ref-format", "--branch", branch, cwd=repo.directory)
+    checkout_existing = False
+    if remote:
+        if not any(
+            item.ref == base and item.branch == branch for item in await list_remote_branches(repo)
+        ):
+            raise ValueError("Select an existing remote branch")
+        local_ref = f"refs/heads/{branch}"
+        local = await run(
+            "git",
+            "for-each-ref",
+            "--format=%(refname)%09%(upstream)",
+            local_ref,
+            cwd=repo.directory,
+        )
+        for line in local.splitlines():
+            ref, _, upstream = line.partition("\t")
+            if ref == local_ref:
+                if upstream != f"refs/remotes/{base}":
+                    raise ValueError(
+                        f"Local branch {branch} already exists and does not track {base}"
+                    )
+                checkout_existing = True
+        base = f"refs/remotes/{base}"
     await run("git", "rev-parse", "--verify", f"{base}^{{commit}}", cwd=repo.directory)
     destination = worktree_destination(config, repo, branch)
     if destination.exists():
         raise ValueError(f"Path already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    await run("git", "worktree", "add", "-b", branch, str(destination), base, cwd=repo.directory)
+    if checkout_existing:
+        await run("git", "worktree", "add", str(destination), branch, cwd=repo.directory)
+    else:
+        options = ["--track", "-b"] if remote else ["-b"]
+        await run(
+            "git", "worktree", "add", *options, branch, str(destination), base, cwd=repo.directory
+        )
     return Worktree(destination, branch=branch)
 
 

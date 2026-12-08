@@ -168,17 +168,35 @@ async def fetch_github(repo: Repository, branches: list[str]) -> GitHubSnapshot:
         record_error(error)
 
     semaphore = asyncio.Semaphore(4)
+    # PR-page checkouts use a collision-safe local branch, including for forks.
+    # Their saved URL identifies the PR independently of its actual head name.
+    pr_targets: dict[str, str] = {}
+    if any(re.fullmatch(r"pr/\d+", branch) for branch in branches):
+        try:
+            links = await run(
+                "git",
+                "config",
+                "--get-regexp",
+                r"^branch\.pr/[0-9]+\.tuiree-pr$",
+                cwd=repo.directory,
+            )
+            for line in links.splitlines():
+                key, _, url = line.partition(" ")
+                if url:
+                    pr_targets[key.removeprefix("branch.").removesuffix(".tuiree-pr")] = url
+        except CommandError:
+            pass
 
     async def lookup(branch: str) -> PullRequest | None:
         async with semaphore:
             known = snapshot.prs.get(branch)
-            target = str(known.number) if known else branch
+            target = pr_targets.get(branch) or (str(known.number) if known else branch)
             try:
                 output = await gh_request(
                     "pr", "view", target, *repo_args, "--json", FIELDS, cwd=repo.directory
                 )
                 pr = parse_pr(json.loads(output))
-                return pr if not pr.cross_repo else None
+                return pr if not pr.cross_repo or branch in pr_targets else None
             except (CommandError, ValueError, KeyError, TypeError) as error:
                 if "no pull requests found" not in str(error).lower():
                     record_error(error)
@@ -187,9 +205,10 @@ async def fetch_github(repo: Repository, branches: list[str]) -> GitHubSnapshot:
     # Load CI for local branches only, including closed/merged PRs and PRs outside
     # the discovery limit. The remaining metadata still supports stack inference.
     local_branches = sorted(set(branches) - {""})
-    for pr in await asyncio.gather(*(lookup(branch) for branch in local_branches)):
+    results = await asyncio.gather(*(lookup(branch) for branch in local_branches))
+    for branch, pr in zip(local_branches, results, strict=True):
         if pr:
-            snapshot.prs[pr.branch] = pr
+            snapshot.prs[branch] = pr
     await enrich_native_stacks(repo, snapshot, local_branches)
     return snapshot
 

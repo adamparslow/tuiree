@@ -19,6 +19,7 @@ from textual.widgets import DataTable, Footer, Header, Input, Label, ListItem, L
 from tuiree.config import Config, Repository
 from tuiree.git import Worktree, create_worktree, default_base, list_worktrees, remove_worktree
 from tuiree.github import GitHubSnapshot, fetch_github, stack_for
+from tuiree.pr_page import PullRequestsScreen
 from tuiree.process import CommandError, run
 from tuiree.screens import (
     ConfirmScreen,
@@ -57,6 +58,8 @@ class Tuiree(App):
         Binding("d", "remove", "Remove", show=False),
         Binding("f", "fetch", "Fetch", show=False),
         Binding("r", "refresh", "Refresh"),
+        Binding("P", "pull_requests", "PR page"),
+        Binding("ctrl+p", "pull_requests", "Switch page", priority=True),
         Binding("slash", "filter", "Filter"),
         Binding("escape", "clear_filter", "Clear", show=False),
         Binding("question_mark", "help", "Help"),
@@ -79,6 +82,7 @@ class Tuiree(App):
         self.g_pressed = 0.0
         self.messages: list[str] = []
         self.preferred_path: Path | None = None
+        self.pending_selection: tuple[str, Path] | None = None
         self.stopping = False
         self.opening_paths: set[Path] = set()
 
@@ -119,7 +123,11 @@ class Tuiree(App):
     def on_resize(self, event: Resize) -> None:
         self.screen.set_class(event.size.width < 120, "-compact")
 
-    async def populate_repositories(self, select: str | None = None) -> None:
+    async def populate_repositories(
+        self, select: str | None = None, worktree: Path | None = None
+    ) -> None:
+        if select and worktree:
+            self.pending_selection = (select, worktree)
         listing = self.query_one("#repo-list", ListView)
         await listing.clear()
         await listing.extend(ListItem(Label(Text(repo.name))) for repo in self.config.repositories)
@@ -136,7 +144,11 @@ class Tuiree(App):
         if index is None or index >= len(self.config.repositories):
             return
         self.repo = self.config.repositories[index]
-        self.preferred_path = None
+        self.preferred_path = (
+            self.pending_selection[1]
+            if self.pending_selection and self.pending_selection[0] == self.repo.path
+            else None
+        )
         self.render_table()
         self.refresh_repository(self.repo)
 
@@ -145,6 +157,8 @@ class Tuiree(App):
         self.action_trees()
 
     def periodic_refresh(self) -> None:
+        if any(isinstance(screen, PullRequestsScreen) for screen in self.screen_stack):
+            return
         if self.repo and not self.busy and not self.git_loading and not self.gh_loading:
             self.refresh_repository(self.repo)
 
@@ -232,6 +246,7 @@ class Tuiree(App):
             tree.path == self.preferred_path for tree in self.filtered_trees
         ):
             self.preferred_path = None
+            self.pending_selection = None
         self.query_one("#tree-title", Label).update(
             Text(f"WORKTREES / {self.repo.name if self.repo else '—'}")
         )
@@ -441,6 +456,21 @@ class Tuiree(App):
     def action_help(self) -> None:
         self.push_screen(HelpScreen())
 
+    def action_pull_requests(self) -> None:
+        if isinstance(self.screen, PullRequestsScreen):
+            self.pop_screen()
+        elif not self.screen.is_modal:
+            if not self.is_screen_installed("pull-requests"):
+                self.install_screen(PullRequestsScreen(), "pull-requests")
+            self.push_screen("pull-requests")
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in {binding.action for binding in self.BINDINGS} and any(
+            isinstance(screen, PullRequestsScreen) for screen in self.screen_stack
+        ):
+            return action in {"quit", "help", "first", "pull_requests"}
+        return True
+
     def action_quit(self) -> None:
         if isinstance(self.screen, QuitScreen):
             return
@@ -489,14 +519,20 @@ class Tuiree(App):
 
     @work(group="mutation", exclusive=False)
     async def create(
-        self, repo: Repository, branch: str, base: str, setup: bool, fetch: bool
+        self,
+        repo: Repository,
+        branch: str,
+        base: str,
+        setup: bool,
+        fetch: bool,
+        remote: bool = False,
     ) -> None:
         self.busy = True
         self.render_status()
         try:
             if fetch:
                 await run("git", "fetch", "origin", cwd=repo.directory, timeout=120)
-            tree = await create_worktree(self.config, repo, branch, base)
+            tree = await create_worktree(self.config, repo, branch, base, remote=remote)
             self.report(f"Created {branch} at {tree.path}")
             if self.repo is repo:
                 self.query_one("#filter", Input).value = ""

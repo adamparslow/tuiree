@@ -4,8 +4,8 @@
 # Tuiree
 
 A Vim-friendly **terminal worktree manager**. Register your repositories, create a
-worktree with a new branch, run that repository's setup script, and see GitHub PR,
-review, CI, and stack status without leaving the terminal.
+worktree with a new or existing remote branch, run that repository's setup script,
+and see GitHub PR, review, CI, and stack status without leaving the terminal.
 
 Built with Python and [Textual](https://textual.textualize.io/). Inspired by
 Forestree's repository registry and per-repository setup hooks.
@@ -39,7 +39,12 @@ needed). Local worktree management still works when GitHub is unavailable.
 2. Press **l** (or Enter on a repository) to focus its worktrees.
 3. Press **c**, enter a new branch and its base ref, then Create. The worktree is
    created at `~/worktrees/<repo-name>/<branch>`. Branch names with slashes keep
-   their directory structure. You can choose to fetch origin first and skip setup.
+    their directory structure. You can choose to fetch origin first and skip setup.
+   To check out a remote branch, select **Use existing remote branch** and type in
+   the search field to filter branches from all configured remotes. **Fetch remotes**
+   updates the list from the remotes. Press **↓** to browse results, then **Enter**
+   or **Create** to create a local tracking branch and its worktree. An existing local
+   branch is reused if it already tracks the selected remote branch; its commits are kept.
 4. Watch setup output in the details pane. **s** retries setup; **x** cancels it.
 5. **Enter** starts a shell in the worktree; exit that shell to return. **o** opens
    the worktree using its configured open command (e.g. Herdr); **p** opens its PR
@@ -84,10 +89,12 @@ uv run tuiree add ~/code/my-repo --name my-repo --base origin/main --setup 'npm 
 | `Esc` | Clear filter / close dialog |
 | `a` | Register a repository |
 | `e` | Edit the selected repository and setup script |
-| `c` | Create a worktree with a new branch |
+| `c` | Create a worktree with a new or existing remote branch |
 | `Enter` | Shell in worktree / focus worktrees from repo list |
 | `o` | Open worktree via configured script (e.g. Herdr) |
 | `p` | Open PR in browser |
+| `P` | Open the PR page across registered repositories |
+| `Ctrl+P` | Switch between worktrees and the PR page, including while filtering |
 | `i` | Focus details / toggle inspector on narrow terminals |
 | `s` / `x` | Run or retry / cancel setup |
 | `d` | Remove worktree, with confirmation |
@@ -104,6 +111,66 @@ worktrees, and Tuiree protects the primary and registered checkouts. The branch
 is retained.
 
 ## GitHub and stacks
+
+### Your and colleagues' open PRs
+
+Press **P** to open a page aggregating open PRs across every registered repository.
+Use **P** or **Ctrl+P** to switch between worktrees and PRs. **Ctrl+P** also works
+while typing a text filter. The PR page keeps its selected category, filter, and
+selection between visits, so switching back is immediate. Loading continues on
+the worktrees page, and refreshes keep cached PRs usable while new results arrive.
+Your GitHub account is detected from the current `gh` login for each host. PRs
+are grouped into **Mine** and **My colleagues** tabs; click a tab or press **1** / **2**.
+**Mine** always shows your open PRs. Press **e** to configure
+**My colleagues** using a GitHub search query, for example:
+
+```text
+author:alice author:bob
+review-requested:your-login -is:draft
+label:"ready for review"
+```
+
+The query applies within each registered repository and only includes open PRs.
+Your own matching PRs stay in **Mine**, so the categories do not overlap. An empty
+query leaves **My colleagues** empty. Existing colleague username settings are
+automatically converted to an `author:` query. Fork PRs are supported. Discovery
+follows all pages; GitHub search's 1,000-match cap and incomplete results are
+reported on the page so you can narrow the query or retry.
+
+PRs needing your attention appear first within **My colleagues**, with an
+explanation in the details:
+
+- **Needs review:** a non-draft colleague PR you have not submitted a review on.
+- **Review again:** the current head differs from your last reviewed commit
+  (including force-pushes), or your last review was dismissed.
+- **Requested:** GitHub currently requests your review explicitly.
+- **Reviewed:** your last submitted review covers the current head. Approvals,
+  changes-requested reviews, and comment-only reviews all count; ordinary issue
+  comments and pending reviews do not.
+- Your own PRs and drafts never count as needing your review. If review data
+  cannot be loaded, the status is **Unknown** and the error appears on the page.
+
+Use **n** to toggle the needs-review filter (switching to **My colleagues**), **/**
+to filter the loaded rows by text, and **r** to refresh. **1** returns to **Mine**
+and clears the needs-review filter.
+The page also refreshes automatically at the configured interval. Use **j/k** or
+arrows to select a PR, then:
+
+- **o**, **p**, or **Enter** opens the selected PR in your browser.
+- **c** fetches the current PR head into a local `pr/<number>`
+  branch and creates a worktree using the repository's configured root. You can
+  run its setup script as part of creation. This also works for fork PRs. Existing
+  worktrees at that head are reused; existing branches at different commits are
+  kept and reported. The checkout remains linked to the PR for normal status and
+  browser actions. After creation the app selects its worktree.
+
+**Esc** clears a search first, then returns to worktrees. **w** / **P** also returns.
+Repository and review failures are shown without hiding successfully loaded PRs.
+PR titles and branches appear before review history finishes loading; review
+statuses fill in as requests complete. Your PRs can appear while the colleagues
+search is still running. Background refreshes continue after returning to worktrees.
+
+### Worktree PR status and stacks
 
 The table shows PR number/state, CI rollup, and stack information. The inspector
 shows the title, base branch, review decision, URL, and dependency tree. Open,
@@ -148,6 +215,7 @@ Example:
   "editor": "nvim",
   "open_command": "~/code/config/forestree-open-herdr ${path}",
   "refresh_seconds": 60,
+  "github_pr_query": "author:alice author:bob",
   "repositories": [
     {
       "name": "my-repo",
@@ -180,6 +248,9 @@ Example:
   appended as `.`. TUI resumes when the editor command exits.
 - `refresh_seconds`: at least 10. Config changes outside the TUI are loaded on
   the next launch.
+- `github_pr_query`: GitHub search query for the **My colleagues** category on
+  the **P** page. Editable with **e** on that page. Your PRs are always included
+  separately in **Mine**. Legacy `github_colleagues` arrays are migrated on load.
 
 ### Setup scripts
 

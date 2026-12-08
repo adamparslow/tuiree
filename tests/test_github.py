@@ -273,3 +273,29 @@ async def test_closed_pr_lookup_and_no_pr_are_distinct_from_api_failure(monkeypa
     snapshot = await fetch_github(repo, ["main", "merged"])
     assert snapshot.prs["merged"].state == "MERGED"
     assert snapshot.error == ""
+
+
+async def test_pr_page_branch_uses_saved_pr_url_and_includes_intentional_fork(monkeypatch, repo):
+    async def fake_run(*args, **kwargs):
+        if args[:2] == ("git", "config"):
+            return "branch.pr/42.tuiree-pr https://github.com/o/r/pull/42\n"
+        if args[1:3] == ("pr", "list"):
+            return json.dumps([pr_row(9, "feature")])
+        if args[1:3] == ("pr", "view"):
+            assert args[3] == "https://github.com/o/r/pull/42"
+            return json.dumps(
+                pr_row(
+                    42,
+                    "feature",
+                    isCrossRepository=True,
+                    statusCheckRollup=[{"conclusion": "SUCCESS"}],
+                )
+            )
+        raise CommandError("native stacks unavailable")
+
+    monkeypatch.setattr("tuiree.github.run", fake_run)
+    snapshot = await fetch_github(repo, ["pr/42"])
+    assert snapshot.error == ""
+    assert snapshot.prs["pr/42"].number == 42
+    assert snapshot.prs["pr/42"].checks == "passing"
+    assert snapshot.prs["feature"].number == 9

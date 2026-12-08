@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -15,6 +16,20 @@ def default_config_path() -> Path:
     return (
         Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "tuiree/config.json"
     )
+
+
+def github_usernames(values: list[str]) -> list[str]:
+    """Validate and deduplicate logins while preserving their display spelling."""
+    if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+        raise ValueError("github_colleagues must be an array of GitHub usernames")
+    result = []
+    for value in values:
+        login = value.strip().removeprefix("@")
+        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", login):
+            raise ValueError(f"Invalid GitHub username: {value}")
+        if login.casefold() not in {item.casefold() for item in result}:
+            result.append(login)
+    return result
 
 
 @dataclass
@@ -39,6 +54,7 @@ class Config:
     editor: str = ""
     refresh_seconds: int = 60
     open_command: str = ""
+    github_pr_query: str = ""
 
     @classmethod
     def load(cls, path: Path) -> Config:
@@ -55,6 +71,14 @@ class Config:
                 editor=data.get("editor", ""),
                 refresh_seconds=data.get("refresh_seconds", 60),
                 open_command=data.get("open_command", ""),
+                github_pr_query=(
+                    data["github_pr_query"]
+                    if "github_pr_query" in data
+                    else " ".join(
+                        f"author:{login}"
+                        for login in github_usernames(data.get("github_colleagues", []))
+                    )
+                ),
             )
             if not isinstance(config.refresh_seconds, int) or config.refresh_seconds < 10:
                 raise ValueError("refresh_seconds must be an integer of at least 10")
@@ -62,6 +86,8 @@ class Config:
                 raise ValueError("editor and worktrees_path must be strings")
             if not isinstance(config.open_command, str):
                 raise ValueError("open_command must be a string")
+            if not isinstance(config.github_pr_query, str):
+                raise ValueError("github_pr_query must be a string")
             for repo in config.repositories:
                 if not all(isinstance(value, str) for value in asdict(repo).values()):
                     raise ValueError("repository fields must be strings")

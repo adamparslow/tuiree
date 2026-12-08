@@ -37,4 +37,14 @@ Dialog { align: center middle; background: #181926 80%; }
 .buttons Button { margin-left: 1; }
 #error { color: #ed8796; height: auto; margin-top: 1; }
 #preview { color: #a5adcb; height: auto; margin-top: 1; }
+#new-branch-fields, #remote-branch-fields { height: auto; }
+#remote-branch-fields { display: none; }
+#remote-branches { height: 7; background: #1e2030; }
+#branch-status { height: auto; color: #a5adcb; }
 HelpScreen .dialog Static { padding: 1 0; }
+PullRequestsScreen #pr-filter { margin: 0 1; }
+PullRequestsScreen #pr-summary { height: auto; max-height: 3; padding: 0 1; color: #a5adcb; }
+PullRequestsScreen #pr-table { height: 1fr; min-height: 3; }
+PullRequestsScreen #pr-empty { height: auto; padding: 0 1; color: #a5adcb; }
+PullRequestsScreen #pr-detail-scroll { height: 5; padding: 0 1; background: #1e2030; }
+PullRequestsScreen #pr-errors { height: auto; max-height: 3; overflow-y: auto; color: #eed49f; padding: 0 1; }

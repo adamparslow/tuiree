@@ -6,6 +6,7 @@ from tuiree.config import Config
 from tuiree.git import (
     create_worktree,
     default_base,
+    list_remote_branches,
     list_worktrees,
     parse_worktrees,
     remove_worktree,
@@ -67,3 +68,71 @@ def test_porcelain_accepts_newlines_spaces_and_detached_trees():
     assert trees[0].path == Path("/tmp/a b\nc")
     assert trees[1].locked
     assert trees[1].label == "(detached def12345)"
+
+
+async def test_remote_branches_include_all_remotes_but_not_symbolic_head(repo, remote_repo):
+    await run("git", "remote", "add", "backup", str(remote_repo), cwd=repo.directory)
+    await run("git", "fetch", "backup", cwd=repo.directory)
+    assert [item.ref for item in await list_remote_branches(repo)] == [
+        "backup/feature/remote",
+        "backup/main",
+        "origin/feature/remote",
+        "origin/main",
+    ]
+
+
+async def test_remote_worktree_tracks_branch_and_reuses_local_branch(repo, remote_repo, tmp_path):
+    config = Config(worktrees_path=str(tmp_path / "trees"))
+    tree = await create_worktree(
+        config, repo, "feature/remote", "origin/feature/remote", remote=True
+    )
+    assert tree.path == tmp_path / "trees/example/feature/remote"
+    assert (await list_worktrees(repo))[1].upstream == "origin/feature/remote"
+    await run(
+        "git",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "local work",
+        cwd=tree.path,
+    )
+    local_head = await run("git", "rev-parse", "HEAD", cwd=tree.path)
+    await remove_worktree(repo, tree)
+    tree = await create_worktree(
+        config, repo, "feature/remote", "origin/feature/remote", remote=True
+    )
+    assert await run("git", "rev-parse", "HEAD", cwd=tree.path) == local_head
+    with pytest.raises(CommandError):
+        await create_worktree(
+            Config(worktrees_path=str(tmp_path / "other")),
+            repo,
+            "feature/remote",
+            "origin/feature/remote",
+            remote=True,
+        )
+
+
+async def test_remote_worktree_refuses_unrelated_local_branch(repo, remote_repo, tmp_path):
+    await run("git", "branch", "feature/remote", "main", cwd=repo.directory)
+    with pytest.raises(ValueError, match="does not track"):
+        await create_worktree(
+            Config(worktrees_path=str(tmp_path / "trees")),
+            repo,
+            "feature/remote",
+            "origin/feature/remote",
+            remote=True,
+        )
+    assert len(await list_worktrees(repo)) == 1
+
+
+async def test_remote_worktree_refuses_missing_remote_branch(repo, tmp_path):
+    with pytest.raises(ValueError, match="existing remote branch"):
+        await create_worktree(
+            Config(worktrees_path=str(tmp_path / "trees")),
+            repo,
+            "missing",
+            "origin/missing",
+            remote=True,
+        )
