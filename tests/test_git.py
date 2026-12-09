@@ -26,6 +26,23 @@ async def test_create_branch_and_worktree_then_remove_without_deleting_branch(re
     assert await run("git", "rev-parse", "--verify", "feature/nested", cwd=repo.directory)
 
 
+@pytest.mark.parametrize("base", ["main", "origin/main"])
+@pytest.mark.parametrize("auto_setup_merge", ["true", "always", "inherit"])
+async def test_new_worktree_does_not_track_base(
+    repo, remote_repo, tmp_path, base, auto_setup_merge
+):
+    await run("git", "config", "branch.autoSetupMerge", auto_setup_merge, cwd=repo.directory)
+    await run("git", "branch", "--set-upstream-to=origin/main", "main", cwd=repo.directory)
+    tree = await create_worktree(
+        Config(worktrees_path=str(tmp_path / "trees")), repo, "feature", base
+    )
+    assert await run("git", "rev-parse", "HEAD", cwd=tree.path) == await run(
+        "git", "rev-parse", base, cwd=repo.directory
+    )
+    with pytest.raises(CommandError):
+        await run("git", "rev-parse", "--abbrev-ref", "@{upstream}", cwd=tree.path)
+
+
 async def test_removal_refuses_primary_dirty_and_locked_worktrees(repo, tmp_path):
     primary = (await list_worktrees(repo))[0]
     with pytest.raises(ValueError, match="primary"):

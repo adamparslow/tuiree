@@ -192,7 +192,7 @@ async def create_worktree(
     if checkout_existing:
         await run("git", "worktree", "add", str(destination), branch, cwd=repo.directory)
     else:
-        options = ["--track", "-b"] if remote else ["-b"]
+        options = ["--track", "-b"] if remote else ["--no-track", "-b"]
         await run(
             "git", "worktree", "add", *options, branch, str(destination), base, cwd=repo.directory
         )
